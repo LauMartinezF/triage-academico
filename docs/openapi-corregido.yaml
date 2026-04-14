@@ -1,0 +1,835 @@
+openapi: 3.0.3
+info:
+  title: Proyecto Final | Sistema de Triage y Gestión de Solicitudes Académicas
+  description: >
+    API REST para la gestión integral de solicitudes académicas.
+    Permite registrar, clasificar, priorizar, asignar responsables,
+    gestionar el ciclo de vida y mantener trazabilidad auditable
+    de cada solicitud. Incluye soporte opcional para asistencia
+    mediante IA sin comprometer la operación base del sistema.
+  version: 1.1.0
+
+servers:
+  - url: http://localhost:8080
+    description: Servidor local de desarrollo (Demo)
+
+tags:
+  - name: Solicitudes
+    description: Operaciones principales de registro y consulta de solicitudes académicas.
+  - name: Historial
+    description: Consulta y registro del historial auditable de acciones sobre una solicitud.
+  - name: Usuarios
+    description: Consulta y registro de usuario del sistema.
+  - name: Autenticacion
+    description: Operaciones relacionadas con autorización y control de acceso por roles.
+
+paths:
+
+  /api/solicitudes:
+    post:
+      summary: Registrar nueva solicitud académica
+      tags:
+        - Solicitudes
+      security:
+        - bearerAuth: []
+      description: >
+        Permite crear una solicitud académica registrando tipo, descripción y canal.
+        [CORRECCIÓN #2] El idSolicitante se extrae automáticamente del token JWT
+        en el backend (@AuthenticationPrincipal). No se acepta en el body por
+        razones de seguridad. El idResponsable NO se requiere en la creación:
+        según el ciclo de vida, la solicitud nace en estado REGISTRADA sin responsable;
+        este se asigna después de la clasificación.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - tipoSolicitud
+                - canalOrigen
+                - descripcion
+              properties:
+                tipoSolicitud:
+                  type: string
+                  enum: [ "REGISTRO_ASIGNATURAS","HOMOLOGACIÓN","CANCELACIÓN_ASIGNATURAS","SOLICITUD_CUPO","CONSULTA_ACADÉMICA" ]
+                canalOrigen:
+                  type: string
+                  enum: [ "CSU","CORREO","SAC","TELEFÓNICO" ]
+                descripcion:
+                  type: string
+                  description: Descripción detallada de la solicitud.
+                # idSolicitante ELIMINADO: se extrae del JWT en el backend.
+                # idResponsable ELIMINADO: se asigna en el endpoint /clasificacion.
+      responses:
+        "201":
+          description: Solicitud creada correctamente en estado REGISTRADA.
+        "400":
+          description: Datos inválidos.
+        "401":
+          description: No autorizado.
+
+    get:
+      summary: Consultar Solicitudes
+      tags:
+        - Solicitudes
+      security:
+        - bearerAuth: []
+      description: Permite consultar solicitudes filtrando por estado, tipo, prioridad o responsable / solicitante.
+      parameters:
+        - in: query
+          name: estadoSolicitud
+          schema:
+            type: string
+        - in: query
+          name: tipoSolicitud
+          schema:
+            type: string
+        - in: query
+          name: prioridad
+          schema:
+            type: string
+        - in: query
+          name: idResponsable
+          schema:
+            type: number
+        - in: query
+          name: idSolicitante
+          schema:
+            type: number
+      responses:
+        "200":
+          description: Lista de solicitudes obtenida correctamente.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SolicitudAcademica'
+        "401":
+          description: No autorizado.
+
+
+  /api/solicitudes/{id}:
+    get:
+      tags:
+        - Solicitudes
+      security:
+        - bearerAuth: []
+      summary: Obtener solicitud por ID
+      description: Retornar el detalle completo de una solicitud académica mediante su ID.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: number
+      responses:
+        "200":
+          description: Solicitud encontrada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SolicitudAcademica'
+        "401":
+          description: No Autorizado.
+        "404":
+          description: Solicitud no encontrada.
+
+
+  /api/solicitudes/{id}/clasificacion:
+    patch:
+      tags:
+        - Solicitudes
+      security:
+        - bearerAuth: []
+      summary: Clasificar solicitud
+      description: >
+        Permite asignar o modificar el tipo de solicitud.
+        Es aquí donde también se asigna el responsable por primera vez
+        (corrección del ciclo de vida respecto al POST de creación).
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: number
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - tipoSolicitud
+                - idResponsable
+              properties:
+                tipoSolicitud:
+                  type: string
+                  enum: [ "REGISTRO_ASIGNATURAS","HOMOLOGACIÓN","CANCELACIÓN_ASIGNATURAS","SOLICITUD_CUPO","CONSULTA_ACADÉMICA" ]
+                idResponsable:
+                  type: number
+                  description: Primer momento en el ciclo de vida donde se asigna el responsable.
+                observaciones:
+                  type: string
+      responses:
+        "200":
+          description: Solicitud clasificada correctamente.
+        "400":
+          description: Clasificación inválida.
+        "404":
+          description: Solicitud no encontrada.
+
+
+  /api/solicitudes/{id}/prioridad:
+    put:
+      tags:
+        - Solicitudes
+      security:
+        - bearerAuth: []
+      summary: Asignar prioridad
+      description: Asignar prioridad a una solicitud según reglas de negocio.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: number
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - tipoPrioridad
+                - justificacion
+                - idResponsable
+              properties:
+                tipoPrioridad:
+                  type: string
+                  enum: [ "BAJA","MEDIA","ALTA","CRITICA" ]
+                justificacion:
+                  type: string
+                idResponsable:
+                  type: number
+                observaciones:
+                  type: string
+      responses:
+        "200":
+          description: Prioridad asignada correctamente.
+        "400":
+          description: Datos inválidos.
+        "404":
+          description: Solicitud no encontrada.
+
+
+  /api/solicitudes/{id}/estado:
+    patch:
+      tags:
+        - Solicitudes
+      security:
+        - bearerAuth: []
+      summary: Cambiar estado de la solicitud
+      description: Permite realizar transiciones válidas dentro del ciclo de vida de la solicitud.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: number
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - estadoSolicitud
+                - idResponsable
+              properties:
+                estadoSolicitud:
+                  type: string
+                  enum: [ "REGISTRADA","CLASIFICADA","EN_ATENCION","ATENDIDA","CERRADA" ]
+                idResponsable:
+                  type: number
+                observaciones:
+                  type: string
+      responses:
+        "200":
+          description: Estado actualizado correctamente.
+        "400":
+          description: Transición de estado inválida.
+        "404":
+          description: Solicitud no encontrada.
+
+
+  /api/solicitudes/{id}/cierre:
+    post:
+      tags:
+        - Solicitudes
+      security:
+        - bearerAuth: []
+      summary: Cerrar Solicitud
+      description: Permite cerrar una solicitud que esté en estado ATENDIDA, registrando observación de cierre.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: number
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - observaciones
+                - idResponsable
+              properties:
+                idResponsable:
+                  type: number
+                observaciones:
+                  type: string
+      responses:
+        "200":
+          description: Solicitud cerrada correctamente.
+        "400":
+          description: No cumple condiciones para cierre (validarCierre() retornó false).
+        "404":
+          description: Solicitud no encontrada.
+
+
+  /api/solicitudes/{id}/ia/resumen:
+    post:
+      tags:
+        - Solicitudes
+      security:
+        - bearerAuth: []
+      summary: Generar Resumen de solicitud mediante IA.
+      description: Genera un resumen textual del estado e historial de una solicitud.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: number
+      responses:
+        "200":
+          description: Resumen de la solicitud generado correctamente.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  resumenGeneral:
+                    type: string
+        "404":
+          description: Solicitud no encontrada.
+
+
+  /api/solicitudes/ia/sugerencia:
+    post:
+      tags:
+        - Solicitudes
+      security:
+        - bearerAuth: []
+      summary: Sugerir clasificación y prioridad
+      description: Genera sugerencias automáticas de tipo y prioridad a partir del texto descriptivo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - descripcion
+              properties:
+                descripcion:
+                  type: string
+      responses:
+        "200":
+          description: Sugerencia generada correctamente.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tipoSugerido:
+                    type: string
+                    enum: [ "REGISTRO_ASIGNATURAS","HOMOLOGACIÓN","CANCELACIÓN_ASIGNATURAS","SOLICITUD_CUPO","CONSULTA_ACADÉMICA" ]
+                  prioridadSugerida:
+                    type: string
+                    enum: [ "BAJA","MEDIA","ALTA","CRITICA" ]
+                  justificacionPrioridad:
+                    type: string
+        "404":
+          description: Solicitud no encontrada.
+
+
+  /api/solicitudes/{id}/ia/confirmacion:
+    patch:
+      tags:
+        - Solicitudes
+      security:
+        - bearerAuth: []
+      summary: Confirmar o rechazar sugerencia IA
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: number
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - confirmar
+                - tipoSugerencia
+              properties:
+                confirmar:
+                  type: boolean
+                tipoSugerencia:
+                  type: string
+                  enum: ["RESUMEN", "SUGERENCIA"]
+      responses:
+        "200":
+          description: Confirmación procesada correctamente.
+        "400":
+          description: Datos inválidos o reglas de negocio incumplidas.
+        "404":
+          description: Solicitud no encontrada.
+        "409":
+          description: No existe sugerencia IA pendiente para confirmar.
+
+
+  /api/solicitudes/{id}/historial:
+    get:
+      tags:
+        - Solicitudes
+        - Historial
+      security:
+        - bearerAuth: []
+      summary: Consultar historial de la solicitud
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: number
+      responses:
+        "200":
+          description: Lista del historial de la solicitud obtenida correctamente.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/HistorialSolicitudDTO'
+        "401":
+          description: No autorizado.
+        "404":
+          description: Solicitud no encontrada.
+
+
+  /api/historial/{id}:
+    get:
+      summary: Obtener Historial por ID
+      tags:
+        - Historial
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: number
+      responses:
+        "200":
+          description: Historial encontrado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistorialSolicitudDTO'
+        "404":
+          description: Historial no encontrado.
+
+
+  /api/usuarios:
+    post:
+      summary: Registrar nuevo Usuario
+      tags:
+        - Usuarios
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - nombre
+                - email
+                - rol
+                - cedula
+                - password
+              properties:
+                nombre:
+                  type: string
+                email:
+                  type: string
+                rol:
+                  type: string
+                  enum: ["ESTUDIANTE","GESTOR_SOLICITUDES"]
+                cedula:
+                  type: string
+                password:
+                  type: string
+      responses:
+        "201":
+          description: Usuario creado correctamente.
+        "400":
+          description: Datos inválidos.
+        "401":
+          description: No autorizado.
+
+    get:
+      summary: Consultar Usuarios
+      tags:
+        - Usuarios
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: estado
+          schema:
+            type: string
+        - in: query
+          name: rol
+          schema:
+            type: string
+        - in: query
+          name: cedula
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Lista de usuarios obtenida correctamente.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Usuario'
+        "401":
+          description: No autorizado.
+
+
+  /api/usuarios/{id}:
+    get:
+      tags:
+        - Usuarios
+      security:
+        - bearerAuth: []
+      summary: Obtener Usuario por ID
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: number
+      responses:
+        "200":
+          description: Usuario encontrado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usuario'
+        "401":
+          description: No Autorizado.
+        "404":
+          description: Usuario no encontrado.
+
+
+  /api/auth/login:
+    post:
+      summary: Iniciar Sesión
+      tags:
+        - Autenticacion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - cedula
+                - password
+              properties:
+                cedula:
+                  type: string
+                password:
+                  type: string
+      responses:
+        "200":
+          description: Autenticación exitosa. Token generado correctamente.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accessToken:
+                    type: string
+                  tokenType:
+                    type: string
+                  expiresIn:
+                    type: integer
+                  rol:
+                    type: string
+                    enum: [ "ESTUDIANTE","GESTOR_SOLICITUDES","ADMINISTRATIVO" ]
+        "400":
+          description: Datos inválidos.
+        "401":
+          description: No autorizado.
+
+
+  /api/auth/activacion-cuenta:
+    post:
+      summary: Activación de cuenta
+      tags:
+        - Autenticacion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - cedula
+                - codigo
+              properties:
+                cedula:
+                  type: string
+                codigo:
+                  type: string
+                  example: "QRZ3"
+      responses:
+        "200":
+          description: Cuenta activada exitosamente.
+        "401":
+          description: Código incorrecto.
+        "404":
+          description: Usuario no encontrado.
+
+
+  /api/auth/recuperar-password:
+    post:
+      summary: Solicitar recuperación de contraseña
+      tags:
+        - Autenticacion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - correo
+              properties:
+                correo:
+                  type: string
+      responses:
+        "200":
+          description: Correo enviado con instrucciones para recuperar la contraseña.
+        "400":
+          description: Solicitud inválida o email no registrado.
+
+
+  /api/auth/password:
+    post:
+      summary: Restablecer contraseña
+      tags:
+        - Autenticacion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - correo
+                - codigo
+                - newPassword
+              properties:
+                correo:
+                  type: string
+                codigo:
+                  type: string
+                newPassword:
+                  type: string
+      responses:
+        "200":
+          description: Contraseña actualizada correctamente.
+        "400":
+          description: Código inválido o expirado.
+
+
+components:
+  schemas:
+
+    Usuario:
+      type: object
+      properties:
+        id:
+          type: number
+        nombre:
+          type: string
+        email:
+          type: string
+        rol:
+          type: string
+          enum: [ "ESTUDIANTE", "GESTOR_SOLICITUDES","ADMINISTRADOR" ]
+        user:
+          $ref: '#/components/schemas/User'
+        solicitudes:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/SolicitudAcademica'
+
+    User:
+      type: object
+      properties:
+        cedula:
+          type: string
+        password:
+          type: string
+        estado:
+          type: string
+          enum: [ "ACTIVO", "INACTIVO", "ELIMINADO" ]
+        codigo:
+          type: string
+
+    SolicitudAcademica:
+      type: object
+      description: >
+        Entidad principal del sistema. [CORRECCIÓN #3] En el modelo de dominio
+        (Spring Entity), esta clase debe incluir métodos de comportamiento:
+        clasificar(TipoSolicitud), asignarResponsable(Usuario),
+        cambiarEstado(EstadoSolicitud), validarCierre(): Boolean,
+        cerrar(String observaciones).
+      properties:
+        id:
+          type: number
+        descripcion:
+          type: string
+        fechaRegistro:
+          type: string
+          format: date-time
+        tipoSolicitud:
+          type: string
+          enum: [ "REGISTRO_ASIGNATURAS","HOMOLOGACIÓN","CANCELACIÓN_ASIGNATURAS","SOLICITUD_CUPO","CONSULTA_ACADÉMICA" ]
+        canalOrigen:
+          type: string
+          enum: [ "CSU","CORREO","SAC","TELEFÓNICO" ]
+        estadoSolicitud:
+          type: string
+          enum: [ "REGISTRADA","CLASIFICADA","EN_ATENCION","ATENDIDA","CERRADA" ]
+        prioridad:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Prioridad'
+        solicitante:
+          $ref: '#/components/schemas/Usuario'
+        responsable:
+          nullable: true
+          description: Nullable en la creación (estado REGISTRADA). Se asigna en /clasificacion.
+          allOf:
+            - $ref: '#/components/schemas/Usuario'
+        historia:
+          type: array
+          description: >
+            [CORRECCIÓN #1] Devuelve DTO, no el objeto completo, para evitar
+            la referencia circular SolicitudAcademica ↔ HistorialSolicitud
+            que causa StackOverflowError en Jackson.
+          items:
+            $ref: '#/components/schemas/HistorialSolicitudDTO'
+        sugerenciaIa:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/SugerenciaIA'
+
+    # ==========================================================
+    # [CORRECCIÓN #1] DTO para romper la referencia circular
+    # HistorialSolicitud → SolicitudAcademica
+    # ==========================================================
+    HistorialSolicitudDTO:
+      type: object
+      description: >
+        DTO (Data Transfer Object) del historial. Expone solicitudId (Long)
+        en lugar del objeto SolicitudAcademica completo, rompiendo el ciclo
+        de serialización que causaría StackOverflowError en Jackson.
+      properties:
+        id:
+          type: number
+        fechaHora:
+          type: string
+          format: date-time
+        accion:
+          type: string
+          enum: [ "CREACIÓN","CLASIFICACIÓN","PRIORIZACIÓN","ASIGNACIÓN","CAMBIO_ESTADO","CIERRE" ]
+        observaciones:
+          type: string
+        solicitudId:
+          type: number
+          description: >
+            [CORRECCIÓN #1] Solo el ID de la solicitud, NO el objeto completo.
+            Esto rompe la referencia circular HistorialSolicitud ↔ SolicitudAcademica.
+        responsable:
+          $ref: '#/components/schemas/Usuario'
+
+    Prioridad:
+      type: object
+      nullable: true
+      description: >
+        Value Object de prioridad. En el modelo de dominio incluir
+        el método esValida(): Boolean.
+      properties:
+        tipoPrioridad:
+          type: string
+          enum: [ "BAJA","MEDIA","ALTA","CRITICA" ]
+        justificacion:
+          type: string
+
+    SugerenciaIA:
+      type: object
+      nullable: true
+      description: >
+        Value Object de sugerencia de IA. En el modelo de dominio incluir
+        confirmar(): void y rechazar(): void.
+      properties:
+        tipoSugerido:
+          type: string
+          enum: [ "REGISTRO_ASIGNATURAS","HOMOLOGACIÓN","CANCELACIÓN_ASIGNATURAS","SOLICITUD_CUPO","CONSULTA_ACADÉMICA" ]
+        prioridadSugerida:
+          type: string
+          enum: [ "BAJA","MEDIA","ALTA","CRITICA" ]
+        resumenGeneral:
+          type: string
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+# Resumen de correcciones v1.1.0:
+# [#1] HistorialSolicitudDTO: solicitudId: Long (antes era objeto completo → ciclo Jackson)
+# [#2] POST /api/solicitudes: elimina idSolicitante (extrae del JWT) e idResponsable (asignar en /clasificacion)
+# [#3] SolicitudAcademica: descripción de métodos de dominio requeridos en la entidad Spring
