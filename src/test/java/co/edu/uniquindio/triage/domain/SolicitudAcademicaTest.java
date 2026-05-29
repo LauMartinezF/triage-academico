@@ -181,7 +181,7 @@ class SolicitudAcademicaTest {
             assertThatThrownBy(() ->
                     solicitud.cambiarEstado(EstadoSolicitud.EN_ATENCION, gestor, "ok"))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("inválida");
+                    .hasMessageContaining("invalida");
         }
 
         @Test
@@ -272,7 +272,7 @@ class SolicitudAcademicaTest {
             solicitud.setResponsable(gestor);
             assertThatThrownBy(() -> solicitud.cerrar("", gestor))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("observación");
+                    .hasMessageContaining("observacion");
         }
 
         @Test
