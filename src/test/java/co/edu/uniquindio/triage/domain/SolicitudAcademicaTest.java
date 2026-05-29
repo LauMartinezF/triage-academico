@@ -152,6 +152,7 @@ class SolicitudAcademicaTest {
         @DisplayName("Exitoso: CLASIFICADA → EN_ATENCION")
         void transicion_clasificadaAEnAtencion() {
             solicitud.setEstadoSolicitud(EstadoSolicitud.CLASIFICADA);
+            solicitud.setResponsable(gestor);
             solicitud.cambiarEstado(EstadoSolicitud.EN_ATENCION, gestor, "ok");
             assertThat(solicitud.getEstadoSolicitud()).isEqualTo(EstadoSolicitud.EN_ATENCION);
         }
@@ -160,6 +161,7 @@ class SolicitudAcademicaTest {
         @DisplayName("Exitoso: EN_ATENCION → ATENDIDA")
         void transicion_enAtencionAAtendida() {
             solicitud.setEstadoSolicitud(EstadoSolicitud.EN_ATENCION);
+            solicitud.setResponsable(gestor);
             solicitud.cambiarEstado(EstadoSolicitud.ATENDIDA, gestor, "ok");
             assertThat(solicitud.getEstadoSolicitud()).isEqualTo(EstadoSolicitud.ATENDIDA);
         }
@@ -168,6 +170,7 @@ class SolicitudAcademicaTest {
         @DisplayName("Exitoso: ATENDIDA → CERRADA")
         void transicion_atendidaACerrada() {
             solicitud.setEstadoSolicitud(EstadoSolicitud.ATENDIDA);
+            solicitud.setResponsable(gestor);
             solicitud.cambiarEstado(EstadoSolicitud.CERRADA, gestor, "ok");
             assertThat(solicitud.getEstadoSolicitud()).isEqualTo(EstadoSolicitud.CERRADA);
         }

@@ -5,6 +5,7 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -30,6 +31,9 @@ public class SolicitudResponse {
     // Prioridad (nullable)
     private TipoPrioridad tipoPrioridad;
     private String justificacionPrioridad;
+    private Integer impactoPrioridad;
+    private LocalDate fechaLimitePrioridad;
+    private Boolean prioridadAutomatica;
 
     // Sugerencia IA (nullable)
     private TipoSolicitud iaTipoSugerido;

@@ -8,26 +8,6 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Aggregate Root del dominio: representa una solicitud académica.
- *
- * <p>Toda la lógica de negocio vive aquí (DDD). El servicio solo orquesta
- * (buscar, delegar al dominio, guardar). Incluye los métodos de dominio
- * indicados en el OpenAPI v1.1.0:</p>
- * <ul>
- *   <li>{@link #clasificar(TipoSolicitud, Usuario, String)}</li>
- *   <li>{@link #asignarResponsable(Usuario)}</li>
- *   <li>{@link #cambiarEstado(EstadoSolicitud, Usuario, String)}</li>
- *   <li>{@link #validarCierre()}</li>
- *   <li>{@link #cerrar(String, Usuario)}</li>
- * </ul>
- *
- * <p>[CORRECCIÓN #3 del OpenAPI] La prioridad y sugerenciaIA son Value Objects
- * embebidos (@Embedded), no entidades separadas.</p>
- *
- * <p>[CORRECCIÓN #1] El historial se expone como DTO para evitar la referencia
- * circular Jackson: SolicitudAcademica ↔ HistorialSolicitud.</p>
- */
 @Entity
 @Table(name = "solicitudes", indexes = {
         @Index(name = "idx_solicitud_estado", columnList = "estado_solicitud"),
@@ -65,21 +45,13 @@ public class SolicitudAcademica {
     @Column(name = "estado_solicitud", nullable = false, length = 20)
     private EstadoSolicitud estadoSolicitud;
 
-    // --- Relaciones ---
-
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "solicitante_id", nullable = false)
     private Usuario solicitante;
 
-    /**
-     * Nullable en creación (estado REGISTRADA).
-     * Se asigna en /clasificacion según el OpenAPI [CORRECCIÓN #2].
-     */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "responsable_id")
     private Usuario responsable;
-
-    // --- Value Objects embebidos ---
 
     @Embedded
     private Prioridad prioridad;
@@ -87,14 +59,10 @@ public class SolicitudAcademica {
     @Embedded
     private SugerenciaIA sugerenciaIa;
 
-    // --- Historial auditable ---
-
     @OneToMany(mappedBy = "solicitud", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @OrderBy("fechaHora ASC")
     @Builder.Default
     private List<HistorialSolicitud> historia = new ArrayList<>();
-
-    // --- Callback JPA ---
 
     @PrePersist
     public void prePersist() {
@@ -106,132 +74,132 @@ public class SolicitudAcademica {
         }
     }
 
-    // =====================================================================
-    // MÉTODOS DE DOMINIO — Encapsulan las reglas de negocio (DDD)
-    // =====================================================================
-
-    /**
-     * Clasifica la solicitud asignando tipo y responsable por primera vez.
-     * Solo se permite en estado REGISTRADA.
-     *
-     * @param tipo          tipo de solicitud académica
-     * @param responsable   gestor responsable (primer momento del ciclo de vida)
-     * @param observaciones comentario opcional del clasificador
-     * @throws IllegalStateException si el estado no es REGISTRADA
-     */
     public void clasificar(TipoSolicitud tipo, Usuario responsable, String observaciones) {
+        validarResponsableOperacion(responsable);
+        if (tipo == null) {
+            throw new IllegalArgumentException("El tipo de solicitud es obligatorio para clasificar.");
+        }
         if (this.estadoSolicitud != EstadoSolicitud.REGISTRADA) {
             throw new IllegalStateException(
                     "Solo se puede clasificar una solicitud en estado REGISTRADA. Estado actual: " + this.estadoSolicitud);
         }
+        validarTransicion(EstadoSolicitud.CLASIFICADA);
+
         this.tipoSolicitud = tipo;
         this.responsable = responsable;
         this.estadoSolicitud = EstadoSolicitud.CLASIFICADA;
     }
 
-    /**
-     * Asigna o reasigna el responsable de la solicitud.
-     *
-     * @param responsable usuario gestor a asignar
-     * @throws IllegalStateException si la solicitud ya está CERRADA
-     */
     public void asignarResponsable(Usuario responsable) {
+        validarResponsableOperacion(responsable);
         if (this.estadoSolicitud == EstadoSolicitud.CERRADA) {
             throw new IllegalStateException("No se puede asignar responsable a una solicitud cerrada.");
         }
         this.responsable = responsable;
     }
 
-    /**
-     * Asigna la prioridad de la solicitud.
-     * Solo puede realizarse en estado CLASIFICADA o EN_ATENCION.
-     *
-     * @param prioridad value object con tipo y justificación
-     * @throws IllegalStateException    si el estado no permite priorizar
-     * @throws IllegalArgumentException si la prioridad no es válida
-     */
     public void asignarPrioridad(Prioridad prioridad) {
+        validarPrioridadPermitida(prioridad);
+        this.prioridad = prioridad;
+    }
+
+    public void asignarPrioridad(Prioridad prioridad, Usuario responsable) {
+        validarResponsableOperacion(responsable);
+        validarPrioridadPermitida(prioridad);
+        this.prioridad = prioridad;
+    }
+
+    public void cambiarEstado(EstadoSolicitud nuevoEstado, Usuario responsable, String observaciones) {
+        validarResponsableOperacion(responsable);
+        validarTransicion(nuevoEstado);
+        validarDatosRequeridosPara(nuevoEstado);
+
+        if (nuevoEstado == EstadoSolicitud.CLASIFICADA && this.responsable == null) {
+            this.responsable = responsable;
+        }
+        this.estadoSolicitud = nuevoEstado;
+    }
+
+    public boolean validarCierre() {
+        return this.estadoSolicitud == EstadoSolicitud.ATENDIDA
+                && this.responsable != null;
+    }
+
+    public void cerrar(String observaciones, Usuario responsable) {
+        validarResponsableOperacion(responsable);
+        if (!validarCierre()) {
+            throw new IllegalStateException(
+                    "No se cumplen las condiciones de cierre. La solicitud debe estar en estado ATENDIDA con responsable asignado.");
+        }
+        if (observaciones == null || observaciones.isBlank()) {
+            throw new IllegalArgumentException("La observacion de cierre es obligatoria.");
+        }
+        this.estadoSolicitud = EstadoSolicitud.CERRADA;
+    }
+
+    public void agregarHistorial(HistorialSolicitud entrada) {
+        if (entrada == null || entrada.getAccion() == null) {
+            throw new IllegalArgumentException("La entrada de historial debe tener una accion definida.");
+        }
+        if (this.historia == null) {
+            this.historia = new ArrayList<>();
+        }
+        entrada.setSolicitud(this);
+        this.historia.add(entrada);
+    }
+
+    private void validarPrioridadPermitida(Prioridad prioridad) {
         if (this.estadoSolicitud == EstadoSolicitud.REGISTRADA
                 || this.estadoSolicitud == EstadoSolicitud.CERRADA) {
             throw new IllegalStateException(
                     "No se puede asignar prioridad en estado: " + this.estadoSolicitud);
         }
         if (prioridad == null || !prioridad.esValida()) {
-            throw new IllegalArgumentException("La prioridad debe tener tipo y justificación definidos.");
+            throw new IllegalArgumentException("La prioridad debe tener tipo y justificacion definidos.");
         }
-        this.prioridad = prioridad;
     }
-
-    /**
-     * Realiza una transición de estado validando las reglas del ciclo de vida.
-     *
-     * <p>Ciclo de vida válido:</p>
-     * <pre>REGISTRADA → CLASIFICADA → EN_ATENCION → ATENDIDA → CERRADA</pre>
-     *
-     * @param nuevoEstado   estado destino
-     * @param responsable   usuario que realiza el cambio
-     * @param observaciones comentario opcional
-     * @throws IllegalStateException si la transición no es válida
-     */
-    public void cambiarEstado(EstadoSolicitud nuevoEstado, Usuario responsable, String observaciones) {
-        validarTransicion(nuevoEstado);
-        this.estadoSolicitud = nuevoEstado;
-    }
-
-    /**
-     * Valida si la solicitud cumple las condiciones para ser cerrada.
-     * Debe estar en estado ATENDIDA y tener responsable asignado.
-     *
-     * @return true si puede cerrarse
-     */
-    public boolean validarCierre() {
-        return this.estadoSolicitud == EstadoSolicitud.ATENDIDA
-                && this.responsable != null;
-    }
-
-    /**
-     * Cierra la solicitud registrando la observación de cierre.
-     *
-     * @param observaciones texto obligatorio de cierre
-     * @param responsable   usuario que cierra
-     * @throws IllegalStateException    si no se cumplen condiciones de cierre
-     * @throws IllegalArgumentException si la observación está vacía
-     */
-    public void cerrar(String observaciones, Usuario responsable) {
-        if (!validarCierre()) {
-            throw new IllegalStateException(
-                    "No se cumplen las condiciones de cierre. La solicitud debe estar en estado ATENDIDA con responsable asignado.");
-        }
-        if (observaciones == null || observaciones.isBlank()) {
-            throw new IllegalArgumentException("La observación de cierre es obligatoria.");
-        }
-        this.estadoSolicitud = EstadoSolicitud.CERRADA;
-    }
-
-    /**
-     * Agrega una entrada al historial auditable y establece la relación bidireccional.
-     *
-     * @param entrada registro de historial a agregar
-     */
-    public void agregarHistorial(HistorialSolicitud entrada) {
-        entrada.setSolicitud(this);
-        this.historia.add(entrada);
-    }
-
-    // --- Máquina de estados ---
 
     private void validarTransicion(EstadoSolicitud nuevoEstado) {
+        if (nuevoEstado == null) {
+            throw new IllegalArgumentException("El estado destino es obligatorio.");
+        }
+
         boolean valida = switch (nuevoEstado) {
-            case CLASIFICADA  -> this.estadoSolicitud == EstadoSolicitud.REGISTRADA;
-            case EN_ATENCION  -> this.estadoSolicitud == EstadoSolicitud.CLASIFICADA;
-            case ATENDIDA     -> this.estadoSolicitud == EstadoSolicitud.EN_ATENCION;
-            case CERRADA      -> this.estadoSolicitud == EstadoSolicitud.ATENDIDA;
-            default           -> false;
+            case CLASIFICADA -> this.estadoSolicitud == EstadoSolicitud.REGISTRADA;
+            case EN_ATENCION -> this.estadoSolicitud == EstadoSolicitud.CLASIFICADA;
+            case ATENDIDA -> this.estadoSolicitud == EstadoSolicitud.EN_ATENCION;
+            case CERRADA -> this.estadoSolicitud == EstadoSolicitud.ATENDIDA;
+            default -> false;
         };
 
         if (!valida) {
             throw new IllegalStateException(
-                    String.format("Transición inválida: %s → %s", this.estadoSolicitud, nuevoEstado));
+                    String.format("Transicion invalida: %s -> %s", this.estadoSolicitud, nuevoEstado));
+        }
+    }
+
+    private void validarDatosRequeridosPara(EstadoSolicitud nuevoEstado) {
+        if (nuevoEstado == EstadoSolicitud.CLASIFICADA && this.tipoSolicitud == null) {
+            throw new IllegalStateException("La solicitud debe tener tipo definido para quedar CLASIFICADA.");
+        }
+        if ((nuevoEstado == EstadoSolicitud.EN_ATENCION
+                || nuevoEstado == EstadoSolicitud.ATENDIDA
+                || nuevoEstado == EstadoSolicitud.CERRADA)
+                && this.responsable == null) {
+            throw new IllegalStateException("La solicitud debe tener responsable asignado para avanzar.");
+        }
+    }
+
+    private void validarResponsableOperacion(Usuario responsable) {
+        if (responsable == null) {
+            throw new IllegalArgumentException("El responsable de la operacion es obligatorio.");
+        }
+        if (responsable.getEstado() != EstadoUsuario.ACTIVO) {
+            throw new IllegalStateException("El responsable debe estar activo.");
+        }
+        if (responsable.getRol() != Rol.GESTOR_SOLICITUDES
+                && responsable.getRol() != Rol.ADMINISTRADOR) {
+            throw new IllegalStateException("El responsable debe ser gestor de solicitudes o administrador.");
         }
     }
 }

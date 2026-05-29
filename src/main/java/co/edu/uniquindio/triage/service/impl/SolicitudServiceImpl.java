@@ -40,12 +40,8 @@ public class SolicitudServiceImpl implements SolicitudService {
                 .solicitante(solicitante)
                 .build();
 
-        HistorialSolicitud historial = HistorialSolicitud.builder()
-                .accion(AccionHistorial.CREACION)
-                .responsable(solicitante)
-                .observaciones("Solicitud registrada por " + solicitante.getNombre())
-                .build();
-        solicitud.agregarHistorial(historial);
+        registrarHistorial(solicitud, AccionHistorial.CREACION, solicitante,
+                "Solicitud registrada por " + solicitante.getNombre());
 
         solicitud = solicitudRepository.save(solicitud);
         log.info("Solicitud creada con ID: {}", solicitud.getId());
@@ -78,17 +74,13 @@ public class SolicitudServiceImpl implements SolicitudService {
         SolicitudAcademica solicitud = obtenerSolicitudConHistorial(id);
         Usuario responsable = obtenerUsuario(request.getIdResponsable());
 
-        // Delegamos la lógica de negocio al Aggregate Root
         solicitud.clasificar(request.getTipoSolicitud(), responsable, request.getObservaciones());
 
-        HistorialSolicitud historial = HistorialSolicitud.builder()
-                .accion(AccionHistorial.CLASIFICACION)
-                .responsable(responsable)
-                .observaciones(request.getObservaciones() != null
+        registrarHistorial(solicitud, AccionHistorial.CLASIFICACION, responsable,
+                tieneTexto(request.getObservaciones())
                         ? request.getObservaciones()
-                        : "Clasificada como " + request.getTipoSolicitud())
-                .build();
-        solicitud.agregarHistorial(historial);
+                        : "Clasificada como " + request.getTipoSolicitud()
+                        + " y asignada a " + responsable.getNombre());
 
         solicitud = solicitudRepository.save(solicitud);
         return toResponse(solicitud, true);
@@ -101,20 +93,20 @@ public class SolicitudServiceImpl implements SolicitudService {
         SolicitudAcademica solicitud = obtenerSolicitudConHistorial(id);
         Usuario responsable = obtenerUsuario(request.getIdResponsable());
 
-        Prioridad prioridad = Prioridad.builder()
-                .tipoPrioridad(request.getTipoPrioridad())
-                .justificacion(request.getJustificacion())
-                .build();
+        Prioridad prioridad = Prioridad.calcular(
+                solicitud.getTipoSolicitud(),
+                request.getImpacto(),
+                request.getFechaLimite(),
+                request.getTipoPrioridad(),
+                request.getJustificacion());
 
-        solicitud.asignarPrioridad(prioridad);
+        solicitud.asignarPrioridad(prioridad, responsable);
 
-        HistorialSolicitud historial = HistorialSolicitud.builder()
-                .accion(AccionHistorial.PRIORIZACION)
-                .responsable(responsable)
-                .observaciones(String.format("Prioridad %s asignada. Justificación: %s",
-                        request.getTipoPrioridad(), request.getJustificacion()))
-                .build();
-        solicitud.agregarHistorial(historial);
+        registrarHistorial(solicitud, AccionHistorial.PRIORIZACION, responsable,
+                tieneTexto(request.getObservaciones())
+                        ? request.getObservaciones()
+                        : String.format("Prioridad %s asignada. %s",
+                        prioridad.getTipoPrioridad(), prioridad.getJustificacion()));
 
         solicitud = solicitudRepository.save(solicitud);
         return toResponse(solicitud, true);
@@ -127,16 +119,13 @@ public class SolicitudServiceImpl implements SolicitudService {
         SolicitudAcademica solicitud = obtenerSolicitudConHistorial(id);
         Usuario responsable = obtenerUsuario(request.getIdResponsable());
 
+        EstadoSolicitud estadoAnterior = solicitud.getEstadoSolicitud();
         solicitud.cambiarEstado(request.getEstadoSolicitud(), responsable, request.getObservaciones());
 
-        HistorialSolicitud historial = HistorialSolicitud.builder()
-                .accion(AccionHistorial.CAMBIO_ESTADO)
-                .responsable(responsable)
-                .observaciones(request.getObservaciones() != null
+        registrarHistorial(solicitud, AccionHistorial.CAMBIO_ESTADO, responsable,
+                tieneTexto(request.getObservaciones())
                         ? request.getObservaciones()
-                        : "Estado cambiado a " + request.getEstadoSolicitud())
-                .build();
-        solicitud.agregarHistorial(historial);
+                        : "Estado cambiado de " + estadoAnterior + " a " + request.getEstadoSolicitud());
 
         solicitud = solicitudRepository.save(solicitud);
         return toResponse(solicitud, true);
@@ -151,12 +140,7 @@ public class SolicitudServiceImpl implements SolicitudService {
 
         solicitud.cerrar(request.getObservaciones(), responsable);
 
-        HistorialSolicitud historial = HistorialSolicitud.builder()
-                .accion(AccionHistorial.CIERRE)
-                .responsable(responsable)
-                .observaciones(request.getObservaciones())
-                .build();
-        solicitud.agregarHistorial(historial);
+        registrarHistorial(solicitud, AccionHistorial.CIERRE, responsable, request.getObservaciones());
 
         solicitud = solicitudRepository.save(solicitud);
         return toResponse(solicitud, true);
@@ -170,8 +154,6 @@ public class SolicitudServiceImpl implements SolicitudService {
         return solicitud.getHistoria().stream().map(this::toHistorialDTO).toList();
     }
 
-    // --- Métodos auxiliares ---
-
     private SolicitudAcademica obtenerSolicitudConHistorial(Long id) {
         return solicitudRepository.findByIdConHistorial(id)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Solicitud", id));
@@ -182,7 +164,19 @@ public class SolicitudServiceImpl implements SolicitudService {
                 .orElseThrow(() -> new RecursoNoEncontradoException("Usuario", id));
     }
 
-    // --- Mapeo entidad → DTO ---
+    private void registrarHistorial(SolicitudAcademica solicitud, AccionHistorial accion,
+                                    Usuario responsable, String observaciones) {
+        HistorialSolicitud historial = HistorialSolicitud.builder()
+                .accion(accion)
+                .responsable(responsable)
+                .observaciones(observaciones)
+                .build();
+        solicitud.agregarHistorial(historial);
+    }
+
+    private boolean tieneTexto(String valor) {
+        return valor != null && !valor.isBlank();
+    }
 
     private SolicitudResponse toResponse(SolicitudAcademica s, boolean conHistorial) {
         SolicitudResponse.SolicitudResponseBuilder builder = SolicitudResponse.builder()
@@ -202,14 +196,17 @@ public class SolicitudServiceImpl implements SolicitudService {
 
         if (s.getPrioridad() != null) {
             builder.tipoPrioridad(s.getPrioridad().getTipoPrioridad())
-                   .justificacionPrioridad(s.getPrioridad().getJustificacion());
+                    .justificacionPrioridad(s.getPrioridad().getJustificacion())
+                    .impactoPrioridad(s.getPrioridad().getImpacto())
+                    .fechaLimitePrioridad(s.getPrioridad().getFechaLimite())
+                    .prioridadAutomatica(s.getPrioridad().getAutomatica());
         }
 
         if (s.getSugerenciaIa() != null) {
             builder.iaTipoSugerido(s.getSugerenciaIa().getTipoSugerido())
-                   .iaPrioridadSugerida(s.getSugerenciaIa().getPrioridadSugerida())
-                   .iaResumenGeneral(s.getSugerenciaIa().getResumenGeneral())
-                   .iaPendiente(s.getSugerenciaIa().getPendiente());
+                    .iaPrioridadSugerida(s.getSugerenciaIa().getPrioridadSugerida())
+                    .iaResumenGeneral(s.getSugerenciaIa().getResumenGeneral())
+                    .iaPendiente(s.getSugerenciaIa().getPendiente());
         }
 
         return builder.build();

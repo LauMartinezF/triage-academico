@@ -15,6 +15,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -195,17 +196,21 @@ class SolicitudServiceTest {
         }
 
         @Test @DisplayName("Error: justificación vacía falla en dominio")
-        void asignarPrioridad_sinJustificacion() {
+        void asignarPrioridad_automaticaSinJustificacion() {
             AsignarPrioridadRequest req = new AsignarPrioridadRequest();
-            req.setTipoPrioridad(TipoPrioridad.MEDIA);
             req.setJustificacion("");
+            req.setImpacto(5);
+            req.setFechaLimite(LocalDate.now().plusDays(1));
             req.setIdResponsable(2L);
 
             when(solicitudRepository.findByIdConHistorial(1L)).thenReturn(Optional.of(solicitudRegistrada));
             when(usuarioRepository.findById(2L)).thenReturn(Optional.of(gestor));
+            when(solicitudRepository.save(any())).thenAnswer(i -> i.getArgument(0));
 
-            assertThatThrownBy(() -> solicitudService.asignarPrioridad(1L, req))
-                    .isInstanceOf(IllegalArgumentException.class);
+            SolicitudResponse r = solicitudService.asignarPrioridad(1L, req);
+            assertThat(r.getTipoPrioridad()).isEqualTo(TipoPrioridad.ALTA);
+            assertThat(r.getJustificacionPrioridad()).contains("Reglas automaticas");
+            assertThat(r.getImpactoPrioridad()).isEqualTo(5);
         }
     }
 
@@ -217,6 +222,7 @@ class SolicitudServiceTest {
         @Test @DisplayName("Exitoso: CLASIFICADA → EN_ATENCION")
         void cambiarEstado_exitoso() {
             solicitudRegistrada.setEstadoSolicitud(EstadoSolicitud.CLASIFICADA);
+            solicitudRegistrada.setResponsable(gestor);
             CambiarEstadoRequest req = new CambiarEstadoRequest();
             req.setEstadoSolicitud(EstadoSolicitud.EN_ATENCION);
             req.setIdResponsable(2L);
